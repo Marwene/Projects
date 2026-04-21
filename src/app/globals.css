@@ -60,42 +60,37 @@
 
 /* Print styles */
 @media print {
-  .no-print {
-    display: none !important;
-  }
-  
-  .print-only {
-    display: block !important;
+  @page {
+    margin: 10mm;
+    size: A4;
   }
   
   body {
-    background: white;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
   
-  .page-break {
-    page-break-after: always;
+  .no-print {
+    display: none !important;
   }
 }
 
-/* Invoice A4 Print */
-@page {
-  size: A4;
-  margin: 20mm;
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
 }
 
-.invoice-a4 {
-  width: 210mm;
-  min-height: 297mm;
-  padding: 20mm;
-  margin: 0 auto;
-  background: white;
+::-webkit-scrollbar-track {
+  background: hsl(var(--muted));
+  border-radius: 4px;
 }
 
-/* POS Receipt Print */
-.pos-receipt {
-  width: 80mm;
-  padding: 10mm;
-  margin: 0 auto;
-  background: white;
-  font-size: 12px;
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.3);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.5);
 }
