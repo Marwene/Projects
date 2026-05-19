@@ -1,0 +1,688 @@
+// Prisma Schema for Tunisia SaaS Invoicing System
+// Multi-tenant architecture with company-based isolation
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== MULTI-TENANCY ====================
+
+model Company {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  email       String?
+  phone       String?
+  address     String?
+  city        String?
+  postalCode  String?
+  matriculeFiscal String? // Matricule Fiscal Tunisien
+  registreCommerce String? // Registre de Commerce
+  codeTVA     String?     // Code TVA
+  logo        String?
+  signature   String?     // Signature image URL
+  cachet      String?     // Cachet image URL
+  
+  // Tax Configuration
+  defaultTVA        Decimal  @default(19.00)
+  defaultFODEC      Decimal  @default(1.00)
+  defaultRetenueSource Decimal @default(0.00)
+  
+  // Settings
+  currency      String   @default("TND")
+  timezone      String   @default("Africa/Tunis")
+  locale        String   @default("fr-TN")
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  // Relations
+  users         User[]
+  customers     Customer[]
+  suppliers     Supplier[]
+  products      Product[]
+  categories    Category[]
+  quotes        Quote[]
+  invoices      Invoice[]
+  deliveryNotes DeliveryNote[]
+  payments      Payment[]
+  cheques       Cheque[]
+  effects       Effect[]
+  stockMovements StockMovement[]
+  auditLogs     AuditLog[]
+  
+  @@index([slug])
+}
+
+model User {
+  id        String  @id @default(cuid())
+  email     String  @unique
+  password  String
+  name      String
+  role      Role    @default(USER)
+  companyId String
+  active    Boolean @default(true)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  
+  @@index([companyId])
+  @@index([email])
+}
+
+enum Role {
+  ADMIN
+  ACCOUNTANT
+  CASHIER
+  USER
+}
+
+// ==================== PARTIES ====================
+
+model Customer {
+  id          String   @id @default(cuid())
+  companyId   String
+  
+  // Basic Info
+  name        String
+  type        CustomerType @default(INDIVIDUAL)
+  
+  // Contact
+  email       String?
+  phone       String?
+  address     String?
+  city        String?
+  postalCode  String?
+  country     String   @default("Tunisie")
+  
+  // Tax Info
+  matriculeFiscal String?
+  registreCommerce String?
+  codeTVA     String?
+  
+  // Payment Terms
+  paymentDelayDays Int     @default(0)
+  retenueSourcePercent Decimal @default(0.00)
+  
+  // Financial
+  creditLimit Decimal? @default(0.00)
+  currentBalance Decimal @default(0.00)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  quotes Quote[]
+  invoices Invoice[]
+  deliveryNotes DeliveryNote[]
+  payments Payment[]
+  
+  @@index([companyId])
+  @@index([name])
+}
+
+enum CustomerType {
+  INDIVIDUAL
+  COMPANY
+  ADMINISTRATION // For retenue à la source
+}
+
+model Supplier {
+  id          String   @id @default(cuid())
+  companyId   String
+  
+  name        String
+  email       String?
+  phone       String?
+  address     String?
+  city        String?
+  postalCode  String?
+  country     String   @default("Tunisie")
+  
+  matriculeFiscal String?
+  codeTVA     String?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  products Product[]
+  
+  @@index([companyId])
+}
+
+// ==================== PRODUCTS & STOCK ====================
+
+model Category {
+  id        String   @id @default(cuid())
+  companyId String
+  name      String
+  parentId  String?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  parent   Category? @relation("CategoryToCategory", fields: [parentId], references: [id])
+  children Category[] @relation("CategoryToCategory")
+  products Product[]
+  
+  @@index([companyId])
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  companyId   String
+  categoryId  String?
+  supplierId  String?
+  
+  reference   String
+  barcode     String?
+  name        String
+  description String?
+  
+  // Pricing
+  purchasePrice Decimal  @default(0.00)
+  salePrice     Decimal  @default(0.00)
+  
+  // Tax
+  tvaPercent    Decimal  @default(19.00)
+  
+  // Stock
+  stockQuantity Decimal  @default(0.00)
+  minStockAlert Decimal  @default(5.00)
+  trackStock    Boolean  @default(true)
+  
+  // Unit
+  unit          String   @default("PIECE") // PIECE, KG, LITRE, METRE, etc.
+  
+  active        Boolean  @default(true)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  category    Category? @relation(fields: [categoryId], references: [id])
+  supplier    Supplier? @relation(fields: [supplierId], references: [id])
+  
+  quoteItems     QuoteItem[]
+  invoiceItems   InvoiceItem[]
+  deliveryItems  DeliveryItem[]
+  stockMovements StockMovement[]
+  
+  @@index([companyId])
+  @@index([reference])
+  @@index([barcode])
+}
+
+enum UnitType {
+  PIECE
+  KG
+  LITRE
+  METRE
+  CARTON
+  PALETTE
+  HEURE
+  JOUR
+}
+
+model StockMovement {
+  id          String   @id @default(cuid())
+  companyId   String
+  productId   String
+  
+  type        StockMovementType
+  quantity    Decimal
+  beforeQty   Decimal
+  afterQty    Decimal
+  
+  reference   String?   // Invoice number, BL number, etc.
+  reason      String?
+  
+  createdAt DateTime @default(now())
+  
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  
+  @@index([companyId])
+  @@index([productId])
+  @@index([createdAt])
+}
+
+enum StockMovementType {
+  IN        // Entry
+  OUT       // Exit
+  ADJUSTMENT
+  RETURN
+  TRANSFER
+}
+
+// ==================== DOCUMENTS ====================
+
+model Quote {
+  id          String   @id @default(cuid())
+  companyId   String
+  customerId  String
+  
+  number      String   // Sequential: DEV-2024-0001
+  date        DateTime @default(now())
+  validityDate DateTime?
+  
+  status      QuoteStatus @default(DRAFT)
+  
+  // Items
+  items       QuoteItem[]
+  
+  // Totals (stored as strings for precision)
+  totalHT     String   @default("0.000")
+  tvaAmount   String   @default("0.000")
+  fodecAmount String   @default("0.000")
+  retenueAmount String @default("0.000")
+  timbre      String   @default("0.000")
+  totalTTC    String   @default("0.000")
+  
+  notes       String?
+  conditions  String?
+  
+  // Conversion tracking
+  convertedToBLId String?
+  convertedToInvoiceId String?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  
+  @@index([companyId])
+  @@index([number])
+  @@index([customerId])
+  @@index([status])
+}
+
+enum QuoteStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CONVERTED
+}
+
+model Invoice {
+  id          String   @id @default(cuid())
+  companyId   String
+  customerId  String
+  
+  number      String   // Sequential: FAC-2024-0001 (immutable)
+  date        DateTime @default(now())
+  
+  type        InvoiceType @default(STANDARD)
+  status      InvoiceStatus @default(DRAFT)
+  
+  // Source documents
+  quoteId     String?
+  deliveryNoteId String?
+  
+  // Items
+  items       InvoiceItem[]
+  
+  // Totals
+  totalHT     String   @default("0.000")
+  tvaAmount   String   @default("0.000")
+  fodecAmount String   @default("0.000")
+  retenueAmount String @default("0.000")
+  timbre      String   @default("0.600") // Timbre fiscal Tunisie
+  totalTTC    String   @default("0.000")
+  
+  // Payments
+  paidAmount  String   @default("0.000")
+  remainingAmount String @default("0.000")
+  
+  notes       String?
+  conditions  String?
+  
+  // PDF
+  pdfPath     String?
+  qrCodeData  String?
+  
+  // TEJ Export
+  tejExported Boolean  @default(false)
+  tejExportedAt DateTime?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  quote    Quote?   @relation(fields: [quoteId], references: [id])
+  deliveryNote DeliveryNote? @relation(fields: [deliveryNoteId], references: [id])
+  payments Payment[]
+  
+  @@index([companyId])
+  @@index([number])
+  @@index([customerId])
+  @@index([status])
+  @@index([date])
+}
+
+enum InvoiceType {
+  STANDARD
+  PROFORMA
+  AVOIR       // Credit note
+  ACOMPTE     // Down payment
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIAL
+  PAID
+  CANCELLED
+  OVERDUE
+}
+
+model DeliveryNote {
+  id          String   @id @default(cuid())
+  companyId   String
+  customerId  String
+  
+  number      String   // Sequential: BL-2024-0001
+  date        DateTime @default(now())
+  
+  status      DeliveryStatus @default(DRAFT)
+  
+  // Source
+  quoteId     String?
+  
+  // Items
+  items       DeliveryItem[]
+  
+  // Tracking
+  deliveredAt DateTime?
+  receivedBy  String?
+  
+  notes       String?
+  
+  // Conversion
+  convertedToInvoiceId String?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  quote    Quote?   @relation(fields: [quoteId], references: [id])
+  invoice  Invoice? @relation(fields: [convertedToInvoiceId], references: [id])
+  
+  @@index([companyId])
+  @@index([number])
+  @@index([customerId])
+}
+
+enum DeliveryStatus {
+  DRAFT
+  DELIVERED
+  INVOICED
+  CANCELLED
+}
+
+// ==================== DOCUMENT ITEMS ====================
+
+model QuoteItem {
+  id        String   @id @default(cuid())
+  quoteId   String
+  productId String?
+  
+  position  Int      @default(0)
+  description String
+  quantity  Decimal  @default(1.000)
+  unitPrice Decimal
+  discount  Decimal  @default(0.000)
+  tvaPercent Decimal @default(19.00)
+  
+  totalHT   String
+  tvaAmount String
+  totalTTC  String
+  
+  quote     Quote   @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  product   Product? @relation(fields: [productId], references: [id])
+}
+
+model InvoiceItem {
+  id        String   @id @default(cuid())
+  invoiceId String
+  productId String?
+  
+  position  Int      @default(0)
+  description String
+  quantity  Decimal  @default(1.000)
+  unitPrice Decimal
+  discount  Decimal  @default(0.000)
+  tvaPercent Decimal @default(19.00)
+  
+  totalHT   String
+  tvaAmount String
+  totalTTC  String
+  
+  invoice   Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  product   Product? @relation(fields: [productId], references: [id])
+}
+
+model DeliveryItem {
+  id           String   @id @default(cuid())
+  deliveryNoteId String
+  productId    String?
+  
+  position     Int      @default(0)
+  description  String
+  quantity     Decimal  @default(1.000)
+  unitPrice    Decimal?
+  
+  deliveryNote DeliveryNote @relation(fields: [deliveryNoteId], references: [id], onDelete: Cascade)
+  product      Product? @relation(fields: [productId], references: [id])
+}
+
+// ==================== PAYMENTS ====================
+
+model Payment {
+  id          String   @id @default(cuid())
+  companyId   String
+  invoiceId   String?
+  customerId  String
+  
+  number      String
+  date        DateTime @default(now())
+  amount      Decimal
+  
+  method      PaymentMethod @default(CASH)
+  status      PaymentStatus @default(COMPLETED)
+  
+  // Cheque specific
+  chequeId    String?
+  bankName    String?
+  chequeNumber String?
+  dueDate     DateTime?
+  
+  notes       String?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoice  Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  cheque   Cheque?  @relation(fields: [chequeId], references: [id])
+  
+  @@index([companyId])
+  @@index([invoiceId])
+  @@index([customerId])
+  @@index([date])
+}
+
+enum PaymentMethod {
+  CASH
+  CHEQUE
+  VIREMENT     // Bank transfer
+  TRAITE       // Bill of exchange
+  CARTE        // Card
+  EFFET        // Commercial paper
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  REJECTED
+  CANCELLED
+}
+
+// ==================== CHEQUES ====================
+
+model Cheque {
+  id          String   @id @default(cuid())
+  companyId   String
+  
+  type        ChequeType
+  number      String
+  amount      Decimal
+  date        DateTime @default(now())
+  dueDate     DateTime
+  
+  bankName    String
+  accountNumber String?
+  
+  status      ChequeStatus @default(PENDING)
+  
+  // Related parties
+  customerId  String?
+  supplierId  String?
+  
+  // Tracking
+  clearedAt   DateTime?
+  rejectedAt  DateTime?
+  rejectionReason String?
+  
+  notes       String?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  company  Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer Customer? @relation(fields: [customerId], references: [id])
+  supplier Supplier? @relation(fields: [supplierId], references: [id])
+  payments Payment[]
+  
+  @@index([companyId])
+  @@index([status])
+  @@index([dueDate])
+}
+
+enum ChequeType {
+  EMIS       // Issued (we give)
+  RECU       // Received (we get)
+}
+
+enum ChequeStatus {
+  PENDING
+  CLEARED
+  REJECTED
+  CANCELLED
+  POSTPONED
+}
+
+// ==================== EFFECTS DE COMMERCE ====================
+
+model Effect {
+  id          String   @id @default(cuid())
+  companyId   String
+  customerId  String
+  
+  number      String
+  amount      Decimal
+  date        DateTime @default(now())
+  dueDate     DateTime
+  
+  status      EffectStatus @default(OPEN)
+  
+  // Installments
+  installments EffectInstallment[]
+  
+  notes       String?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  
+  @@index([companyId])
+  @@index([status])
+  @@index([dueDate])
+}
+
+model EffectInstallment {
+  id        String   @id @default(cuid())
+  effectId  String
+  
+  number    Int
+  amount    Decimal
+  dueDate   DateTime
+  
+  status    EffectStatus @default(OPEN)
+  paidAt    DateTime?
+  
+  effect    Effect @relation(fields: [effectId], references: [id], onDelete: Cascade)
+}
+
+enum EffectStatus {
+  OPEN
+  PAID
+  PARTIAL
+  OVERDUE
+  CANCELLED
+}
+
+// ==================== AUDIT & UTILS ====================
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  companyId String
+  
+  action    String
+  entityType String
+  entityId  String
+  changes   Json?
+  
+  userId    String?
+  ipAddress String?
+  
+  createdAt DateTime @default(now())
+  
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  
+  @@index([companyId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+model Sequence {
+  id        String   @id @default(cuid())
+  companyId String
+  type      String   // INVOICE, QUOTE, BL, PAYMENT, etc.
+  prefix    String
+  year      Int
+  value     Int      @default(0)
+  
+  updatedAt DateTime @updatedAt
+  
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  
+  @@unique([companyId, type, year])
+}
